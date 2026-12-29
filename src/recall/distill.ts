@@ -16,7 +16,7 @@ import { extractHashtags } from "../text/hashtags";
 import { isTopicTag } from "../compression/eligibility";
 import { getTagVocabulary } from "../tags/vocabulary";
 import { isWorkerOwnedTag } from "../tags/system";
-import { deterministicVariants } from "./query-profile";
+import { deterministicVariants, identifierShaped } from "./query-profile";
 import { FTS_LIVENESS_SQL, ftsCountSafeToken, ftsEligibleToken, ftsMatchQuery, ftsReady, ftsShortToken, isFtsLiveRows } from "./fts";
 
 /**
@@ -269,6 +269,19 @@ function rankAndRebuild(
       .sort((a, b) => Number(estimated.has(a)) - Number(estimated.has(b)) || (df.get(a) ?? 0) - (df.get(b) ?? 0))
       .slice(0, MAX_QUERY_TERMS)
   );
+  // A word no note holds is the rarest of all, so a framed question can fill every slot with words that match nothing and
+  // drop the subject's own name, which the keyword arm then cannot weigh. Keep the rarest name (identifier-shaped) that is
+  // in a note as well. Only a name: an ordinary word promoted here outranks the semantic matches and lowers recall on the
+  // golden set. On a small brain every present word can be past the saturation fraction, which then says nothing about
+  // them; there the rarest few are kept as they are.
+  const count = (t: string) => df.get(t) ?? 0;
+  if (![...keep].some(t => count(t) > 0)) {
+    const rarestFirst = (a: string, b: string) => count(a) - count(b);
+    const present = uniq.filter(t => !estimated.has(t) && count(t) > 0).sort(rarestFirst);
+    const unsaturated = present.filter(t => count(t) / total <= QUERY_SATURATION_FRACTION);
+    const added = unsaturated.length ? unsaturated.filter(identifierShaped).slice(0, 1) : present.slice(0, MAX_QUERY_TERMS);
+    for (const t of added) keep.add(t);
+  }
   const rebuilt = [...new Set(content.filter(w => tokensOf.get(w)!.some(t => keep.has(t))))];
   return rebuilt.length ? rebuilt.join(" ") : content.join(" ");
 }

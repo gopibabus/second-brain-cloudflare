@@ -801,9 +801,12 @@ export async function recallEntries(
   // held row briefly still carrying vectors (the race window between its hold
   // commit and its vector delete) would otherwise take a dense or keyword
   // slot and rank before the model ever runs (5.3).
+  // Ids with no row are dropped here too: Vectorize applies deletes late, so it keeps returning forgotten notes for a
+  // while (and another member's when it rejected the workspace filter). Hydration would remove them anyway, but only
+  // after they had taken the result slots of notes that exist.
   const notHeld = (list: VectorizeMatch[]) => list.filter(m => {
     const tags = d1Tags.get(((m.metadata as any)?.parentId ?? m.id) as string);
-    return !tags || !isHeld(tags);
+    return !!tags && !isHeld(tags);
   });
   const fusedForRerank = notHeld(fusedMatches);
   const rootFusedForRerank = notHeld(rootFusedMatches);
